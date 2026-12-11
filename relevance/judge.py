@@ -1,0 +1,168 @@
+import hashlib
+import json
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+import httpx
+from pydantic import ValidationError
+
+from relevance.schema import Example, Judgment, Pair, Result
+
+PROMPTS = Path(__file__).with_name("prompts")
+
+
+@dataclass(frozen=True)
+class Completion:
+    text: str
+    cost: float | None = None
+
+
+class Backend(Protocol):
+    identity: str
+
+    def complete(self, system: str, user: str, structured: bool) -> Completion: ...
+
+
+@dataclass
+class Mock:
+    identity: str = "mock:v1"
+
+    def complete(self, system: str, user: str, structured: bool) -> Completion:
+        record = json.loads(user)["candidate"]
+        exact = record["query"].casefold() == record["product"]["title"].casefold()
+        return Completion(Judgment(
+            label="E" if exact else "I", confidence=0.8, rationale="Mock title equality."
+        ).model_dump_json(), 0.0)
+
+
+class HTTPBackend:
+    def __init__(
+        self, provider: str, url: str, model: str, revision: str,
+        api_key: str = "", rates: tuple[float, float] | None = None,
+    ):
+        if provider not in {"ollama", "openai"} or not revision:
+            raise ValueError("A supported provider and explicit model revision are required.")
+        self.provider, self.url, self.model = provider, url.rstrip("/"), model
+        self.identity = f"{provider}:{self.url}:{model}:{revision}:{rates}"
+        self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self.rates = rates
+
+    def complete(self, system: str, user: str, structured: bool) -> Completion:
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        body = {"messages": messages, "model": self.model, "stream": False}
+        if self.provider == "ollama":
+            path = "/api/chat"
+            body["options"] = {"temperature": 0, "seed": 42, "num_ctx": 4096, "num_predict": 256}
+            if structured:
+                body["format"] = Judgment.model_json_schema()
+        else:
+            path = "/chat/completions"
+            body.update(temperature=0, max_tokens=256)
+            if structured:
+                body["response_format"] = {"type": "json_schema", "json_schema": {
+                    "name": "judgment", "schema": Judgment.model_json_schema(),
+                }}
+        response = httpx.post(
+            self.url + path, json=body, headers=self.headers, timeout=90, trust_env=False
+        )
+        response.raise_for_status()
+        data = response.json()
+        if self.provider == "ollama":
+            return Completion(data["message"]["content"], 0.0)
+        usage = data.get("usage")
+        cost = None
+        if self.rates is not None and usage:
+            cost = (
+                usage["prompt_tokens"] * self.rates[0]
+                + usage["completion_tokens"] * self.rates[1]
+            ) / 1_000_000
+        return Completion(data["choices"][0]["message"]["content"], cost)
+
+
+def candidate(pair: Pair, reverse: bool = False) -> dict:
+    fields = pair.catalogue()
+    if reverse:
+        fields = dict(reversed(list(fields.items())))
+    return {"query": pair.query, "locale": pair.locale, "product": fields}
+
+
+class Judge:
+    def __init__(self, backend: Backend, database: Path, retries: int = 1):
+        self.backend, self.database, self.retries = backend, database, retries
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(database) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, result TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS audit (time TEXT, key TEXT, result TEXT)")
+
+    def __call__(
+        self, pair: Pair, mode: str = "structured", demos: tuple[Example, ...] = (),
+        variant: str = "base",
+    ) -> Result:
+        started = time.monotonic()
+        if mode not in {"zero", "few", "structured"}:
+            raise ValueError("Unknown judge mode.")
+        system = (PROMPTS / ("alternate.txt" if variant == "wording" else "base.txt")).read_text()
+        if mode == "structured":
+            system += (PROMPTS / "rubric.txt").read_text()
+        payload = {"candidate": candidate(pair, variant == "field_order")}
+        if mode == "few":
+            if not demos or any(
+                demo.split != "dev" or demo.query.casefold() == pair.query.casefold()
+                for demo in demos
+            ):
+                raise ValueError("Few-shot requires disjoint development demonstrations.")
+            payload["examples"] = [
+                {"candidate": candidate(demo), "label": demo.label} for demo in demos
+            ]
+        user = json.dumps(payload, ensure_ascii=False)
+        key = hashlib.sha256(json.dumps(
+            [self.backend.identity, mode, system, user], ensure_ascii=False
+        ).encode()).hexdigest()
+        with sqlite3.connect(self.database) as db:
+            existing = db.execute("SELECT result FROM cache WHERE key = ?", (key,)).fetchone()
+        if existing:
+            result = Result.model_validate_json(existing[0])
+            result.cached, result.attempts, result.invalid_outputs = True, 0, 0
+            result.cost_usd = 0.0
+        else:
+            result = self._infer(system, user, mode == "structured")
+        result.fingerprint = key
+        result.latency_ms = (time.monotonic() - started) * 1000
+        with sqlite3.connect(self.database) as db:
+            if result.judgment and not result.cached:
+                db.execute("INSERT OR REPLACE INTO cache VALUES (?, ?)",
+                           (key, result.model_dump_json()))
+            audit = result.model_dump(exclude={"judgment"})
+            db.execute("INSERT INTO audit VALUES (datetime('now'), ?, ?)", (key, json.dumps(audit)))
+        return result
+
+    def _infer(self, system: str, user: str, structured: bool) -> Result:
+        result = Result(status="backend_error", latency_ms=0, cost_usd=0.0)
+        for attempt in range(self.retries + 1):
+            result.attempts += 1
+            try:
+                completion = self.backend.complete(system, user, structured)
+                if result.cost_usd is not None:
+                    result.cost_usd = (
+                        None if completion.cost is None else result.cost_usd + completion.cost
+                    )
+                result.judgment = Judgment.model_validate_json(completion.text)
+                result.status = "ok"
+                break
+            except ValidationError:
+                result.status = "invalid_output"
+                result.invalid_outputs += 1
+            except httpx.HTTPStatusError as exc:
+                result.status = "backend_error"
+                result.cost_usd = None
+                if exc.response.status_code < 500 and exc.response.status_code != 429:
+                    break
+            except (httpx.RequestError, KeyError, TypeError, ValueError):
+                result.status = "backend_error"
+                result.cost_usd = None
+            if attempt < self.retries:
+                time.sleep(0.25 * 2**attempt)
+        return result

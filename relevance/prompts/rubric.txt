@@ -1,0 +1,3 @@
+First determine the intended item and any compatibility, quantity, or variant constraints.
+Check whether the candidate is the intended item itself or an accessory. Then assess exact
+fulfillment and plausible substitution. Cite the decisive field or missing constraint.

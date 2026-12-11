@@ -1,0 +1,21 @@
+[project]
+name = "llm-search-relevance-evaluator"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["fastapi>=0.115", "httpx>=0.28", "pydantic>=2.10", "uvicorn>=0.34"]
+
+[project.optional-dependencies]
+data = ["duckdb>=1.2"]
+neural = ["sentence-transformers>=5"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.11"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
