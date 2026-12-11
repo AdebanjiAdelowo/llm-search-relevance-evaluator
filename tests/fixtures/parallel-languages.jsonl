@@ -1,0 +1,12 @@
+{"id":"en-e","query":"blue mug","locale":"us","title":"blue mug","color":"blue","label":"E","split":"test"}
+{"id":"en-s","query":"blue mug","locale":"us","title":"white mug","color":"white","label":"S","split":"test"}
+{"id":"en-c","query":"blue mug","locale":"us","title":"lid for blue mug","label":"C","split":"test"}
+{"id":"en-i","query":"blue mug","locale":"us","title":"shoes","label":"I","split":"test"}
+{"id":"es-e","query":"taza azul","locale":"es","title":"taza azul","color":"azul","label":"E","split":"test"}
+{"id":"es-s","query":"taza azul","locale":"es","title":"taza blanca","color":"blanco","label":"S","split":"test"}
+{"id":"es-c","query":"taza azul","locale":"es","title":"tapa para taza azul","label":"C","split":"test"}
+{"id":"es-i","query":"taza azul","locale":"es","title":"zapatos","label":"I","split":"test"}
+{"id":"ja-e","query":"青いマグカップ","locale":"jp","title":"青いマグカップ","color":"青","label":"E","split":"test"}
+{"id":"ja-s","query":"青いマグカップ","locale":"jp","title":"白いマグカップ","color":"白","label":"S","split":"test"}
+{"id":"ja-c","query":"青いマグカップ","locale":"jp","title":"青いマグカップ用のふた","label":"C","split":"test"}
+{"id":"ja-i","query":"青いマグカップ","locale":"jp","title":"靴","label":"I","split":"test"}

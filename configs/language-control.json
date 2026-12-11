@@ -1,0 +1,8 @@
+{
+  "dataset": "synthetic",
+  "experiments": ["A", "F"],
+  "provider": "ollama",
+  "url": "http://127.0.0.1:11485",
+  "model": "llama3.2:latest",
+  "revision": "a80c4f17acd5"
+}

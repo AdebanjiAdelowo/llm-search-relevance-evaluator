@@ -14,17 +14,27 @@ def pair(title="blue mug", rank=None):
 
 def test_service():
     client = TestClient(app)
-    assert client.post("/evaluate?baseline=true", json=pair().model_dump()).json()[
-        "judgment"
-    ]["label"] == "E"
+    assert (
+        client.post("/evaluate?baseline=true", json=pair().model_dump()).json()["judgment"]["label"]
+        == "E"
+    )
 
 
 def test_cache_and_retry(tmp_path):
     backend = Mock()
     judge = Judge(backend, tmp_path / "cache.sqlite")
-    valid = backend.complete("", json.dumps({"candidate": {
-        "query": "blue mug", "product": {"title": "blue mug"},
-    }}), True)
+    valid = backend.complete(
+        "",
+        json.dumps(
+            {
+                "candidate": {
+                    "query": "blue mug",
+                    "product": {"title": "blue mug"},
+                }
+            }
+        ),
+        True,
+    )
     with patch.object(backend, "complete", side_effect=[Completion("{}"), valid]) as complete:
         first = judge(pair())
         second = judge(pair())

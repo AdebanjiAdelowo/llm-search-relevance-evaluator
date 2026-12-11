@@ -36,15 +36,26 @@ def rule(pair: Pair) -> Result:
         label = "I"
     return Result(
         judgment=Judgment(label=label, confidence=0.5, rationale=f"Title overlap {overlap:.2f}."),
-        latency_ms=(monotonic() - started) * 1000, status="ok", attempts=1, cost_usd=0,
+        latency_ms=(monotonic() - started) * 1000,
+        status="ok",
+        attempts=1,
+        cost_usd=0,
         fingerprint="rule:v1",
     )
 
 
-def configured_judge(provider: str, url: str, model: str, revision: str, database: Path,
-                     rates: tuple[float, float] | None = None) -> Judge:
-    backend = Mock() if provider == "mock" else HTTPBackend(
-        provider, url, model, revision, os.getenv("RELEVANCE_API_KEY", ""), rates
+def configured_judge(
+    provider: str,
+    url: str,
+    model: str,
+    revision: str,
+    database: Path,
+    rates: tuple[float, float] | None = None,
+) -> Judge:
+    backend = (
+        Mock()
+        if provider == "mock"
+        else HTTPBackend(provider, url, model, revision, os.getenv("RELEVANCE_API_KEY", ""), rates)
     )
     return Judge(backend, database)
 
@@ -75,17 +86,28 @@ def diagnose(pairs: list[Pair], evaluate: Callable[[Pair], Result], threshold: f
         entries.append({"id": pair.id, "review_required": review, "result": result})
         missing = [field for field, value in pair.catalogue().items() if not value]
         if missing:
-            recommendations.append({
-                "category": "catalogue", "ids": [pair.id], "evidence": {"missing": missing},
-                "action": "Check which missing fields are required for this product type.",
-            })
+            recommendations.append(
+                {
+                    "category": "catalogue",
+                    "ids": [pair.id],
+                    "evidence": {"missing": missing},
+                    "action": "Check which missing fields are required for this product type.",
+                }
+            )
         if review or (prediction and prediction.label in {"I", "S"}):
-            recommendations.append({
-                "category": "query_interpretation", "ids": [pair.id],
-                "evidence": {"query": pair.query, "title": pair.title,
-                             "judgment": prediction, "status": result.status},
-                "action": "Verify intent, variant constraints, and synonym mapping.",
-            })
+            recommendations.append(
+                {
+                    "category": "query_interpretation",
+                    "ids": [pair.id],
+                    "evidence": {
+                        "query": pair.query,
+                        "title": pair.title,
+                        "judgment": prediction,
+                        "status": result.status,
+                    },
+                    "action": "Verify intent, variant constraints, and synonym mapping.",
+                }
+            )
         if pair.rank is not None and prediction and not review:
             ranked.append((pair.rank, pair.id, prediction.label))
     ranked.sort()
@@ -94,12 +116,19 @@ def diagnose(pairs: list[Pair], evaluate: Callable[[Pair], Result], threshold: f
         if label == "I" and earlier_irrelevant is None:
             earlier_irrelevant = (rank, pair_id)
         if label == "E" and earlier_irrelevant and rank > earlier_irrelevant[0]:
-            recommendations.append({
-                "category": "ranking", "ids": [earlier_irrelevant[1], pair_id],
-                "evidence": {"higher_rank": earlier_irrelevant[0], "lower_rank": rank,
-                             "higher_label": "I", "lower_label": "E"},
-                "action": "Verify this inversion in the live ranking trace before tuning weights.",
-            })
+            recommendations.append(
+                {
+                    "category": "ranking",
+                    "ids": [earlier_irrelevant[1], pair_id],
+                    "evidence": {
+                        "higher_rank": earlier_irrelevant[0],
+                        "lower_rank": rank,
+                        "higher_label": "I",
+                        "lower_label": "E",
+                    },
+                    "action": "Verify the inversion in the live ranking trace.",
+                }
+            )
             break
     return {"entries": entries, "recommendations": recommendations}
 
@@ -156,8 +185,14 @@ class ScoreBaseline:
         value = self.score(pair)
         label = min(self.centers, key=lambda key: abs(self.centers[key] - value))
         return Result(
-            status="ok", latency_ms=(monotonic() - started) * 1000, attempts=1, cost_usd=0,
-            judgment=Judgment(label=label, confidence=0.5,
-                              rationale=f"Score {value:.3f}, closest dev class median."),
+            status="ok",
+            latency_ms=(monotonic() - started) * 1000,
+            attempts=1,
+            cost_usd=0,
+            judgment=Judgment(
+                label=label,
+                confidence=0.5,
+                rationale=f"Score {value:.3f}, closest dev class median.",
+            ),
             fingerprint=f"{self.kind}:{self.model}:{self.revision}",
         )
