@@ -1,9 +1,11 @@
 import json
 from unittest.mock import patch
 
+import httpx
 from fastapi.testclient import TestClient
 
-from relevance.judge import Completion, Judge, Mock
+from relevance import service
+from relevance.judge import Completion, HTTPBackend, Judge, Mock
 from relevance.schema import Pair
 from relevance.service import app, diagnose, rule
 
@@ -75,3 +77,38 @@ def test_review_flags_confident_judge_disagreement(tmp_path):
         if result["category"] == "query_interpretation"
     )
     assert item["evidence"]["baseline_label"] == "E"
+
+
+def test_review_api_returns_evidence(tmp_path, monkeypatch):
+    judge = Judge(Mock(), tmp_path / "cache.sqlite")
+    monkeypatch.setattr(service, "service_judge", lambda: judge)
+    response = TestClient(app).post(
+        "/review",
+        json={
+            "pairs": [
+                pair("shoes", 1).model_dump(),
+                pair(rank=2).model_dump(),
+            ]
+        },
+    )
+    assert response.status_code == 200
+    assert any(item["category"] == "ranking" for item in response.json()["recommendations"])
+
+
+def test_openai_protocol_and_cost_accounting(tmp_path):
+    backend = HTTPBackend("openai", "https://example.test/v1", "fixture", "v1", rates=(2, 4))
+    payload = {"label": "E", "confidence": 0.9, "rationale": "Title matches."}
+    response = httpx.Response(
+        200,
+        request=httpx.Request("POST", "https://example.test/v1/chat/completions"),
+        json={
+            "choices": [{"message": {"content": json.dumps(payload)}}],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+        },
+    )
+    with patch("relevance.judge.httpx.post", return_value=response) as post:
+        result = Judge(backend, tmp_path / "cache.sqlite")(pair())
+    assert result.judgment.model_dump() == payload
+    assert result.cost_usd == 0.00008
+    assert post.call_args.args[0] == "https://example.test/v1/chat/completions"
+    assert post.call_args.kwargs["json"]["response_format"]["type"] == "json_schema"

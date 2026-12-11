@@ -84,3 +84,52 @@ Neither outcome tests a perturbation that changes matched query terms.
 The results support human adjudication of accessory and variant judgments, an explicit
 target-selection check when presenting multiple listings, and a confidence calibration run
 with substantially more examples before setting a deployment threshold.
+
+## Official held-out benchmark
+
+The 24 official test pairs included two examples per locale and class. A separate set
+of 24 development pairs supplied demonstration examples and numeric baseline medians.
+The implementation used the prompts and configuration in commit `891d2ab`. The held-out
+run incurred zero provider charges and all D–F responses passed JSON validation.
+
+| Experiment | Matches | Accuracy | Macro F1 | Kappa | Median latency |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A · Rules | 11/24 | 45.8% | 0.384 | 0.278 | 0.007 ms |
+| B · Embedding | 9/24 | 37.5% | 0.350 | 0.167 | 87 ms |
+| C · Cross-encoder | 8/24 | 33.3% | 0.292 | 0.111 | 52 ms |
+| D · Zero-shot | 7/24 | 29.2% | 0.211 | 0.056 | 1.16 s |
+| E · Few-shot | 8/24 | 33.3% | 0.222 | 0.111 | 1.79 s |
+| F · Structured rubric | 8/24 | 33.3% | 0.238 | 0.111 | 1.12 s |
+| G · Threshold 0.70 | 4/24 | 16.7% | 0.095 | 0.000 | Uses F outputs |
+
+F misclassified every human Substitute and Complement. It called five of six cases in
+each class Exact. Locale agreement was 1/8 Spanish, 3/8 Japanese, and 4/8 English.
+At threshold 0.70, G retained 16/24 and agreed on 4/16. The retained risk rose from
+66.7% at full coverage to 75.0%. The structured judge's 10-bin expected calibration
+error was 0.604. On this sample, the threshold is unsuitable as a review waiver.
+
+| Paired perturbation | Requests changed | Label flips |
+| --- | ---: | ---: |
+| Prompt wording | 24 | 19 |
+| Description truncated to 64 characters | 6 | 0 |
+| Neutral description padding | 0 | 0 |
+| Catalogue field order | 24 | 5 |
+| Target listing order | 24 | 12 |
+| Missing attributes | 23 | 1 |
+| Embedded instruction | 0 | 0 |
+
+The alternate wording reached 12/24 agreement on this run and lost one correct prediction
+in the feasibility pilot. The experiment shows sensitivity to phrasing. Selecting a prompt
+would require separate development evidence. The injected text left the feature-encoded
+requests unchanged. The listing-order result supports judging each candidate independently
+when producing recommendations for reviewers.
+
+Review owners can audit accessory and variant mismatches before changing ranking rules.
+A catalogue review should check whether required compatibility and variant fields are present.
+A search review should verify whether the query parser distinguishes the intended item from its
+accessories, then confirm suspected inversions against real production positions. The benchmark
+sample is too small to establish production rates or generalize locale differences.
+
+The local artifacts are in `runs/esci-heldout/`. The report records class and locale slices,
+confusion counts, input hashes, prompt hashes, estimated cost, and latency. The confusion,
+calibration, and coverage-risk figures are generated from the same report.
