@@ -20,7 +20,11 @@ def main():
                 model,
                 revision=revision,
                 allow_patterns=[
-                    "model.safetensors", "*.json", "*.txt", "*.model", "*.jinja",
+                    "model.safetensors",
+                    "*.json",
+                    "*.txt",
+                    "*.model",
+                    "*.jinja",
                 ],
             )
 

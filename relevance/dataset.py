@@ -32,6 +32,7 @@ def build(raw: Path, output: Path, per_cell: int, seed: int, pilot: bool = False
         config={
             "memory_limit": "1GB",
             "threads": "2",
+            "preserve_insertion_order": "false",
             "max_temp_directory_size": "3GB",
             "temp_directory": str(output / "duckdb-temp"),
         }
@@ -53,30 +54,27 @@ def build(raw: Path, output: Path, per_cell: int, seed: int, pilot: bool = False
                 END AS subset
                 FROM normalized
                 WHERE split = 'test' OR (split = 'train' AND q NOT IN (SELECT q FROM heldout))
-            ), sampled AS (
-                SELECT * FROM eligible WHERE subset IN ('dev', ?)
-                QUALIFY row_number() OVER (
-                    PARTITION BY subset, product_locale, esci_label
-                    ORDER BY sha256(concat(?, ':', example_id)), example_id
-                ) <= ?
             )
-            SELECT cast(example_id AS VARCHAR) AS id, query, sampled.product_locale AS locale,
-                   left(coalesce(p.product_title, ''), 1024) AS title,
-                   left(coalesce(p.product_description, ''), 4096) AS description,
-                   left(coalesce(p.product_bullet_point, ''), 2048) AS bullets,
-                   left(coalesce(p.product_brand, ''), 256) AS brand,
-                   left(coalesce(p.product_color, ''), 256) AS color,
-                   esci_label AS label, subset AS split
-            FROM sampled LEFT JOIN read_parquet(?) p USING (product_id, product_locale)
-            ORDER BY subset, locale, label, id
-        """,
-            [paths["examples"], evaluation_split, seed, per_cell, paths["products"]],
+            SELECT cast(example_id AS VARCHAR) AS id, query, product_locale AS locale,
+                   cast(product_id AS VARCHAR) AS product_id, esci_label AS label, subset AS split
+            FROM eligible WHERE subset IN ('dev', ?)
+            QUALIFY row_number() OVER (
+                PARTITION BY subset, product_locale, esci_label
+                ORDER BY sha256(concat(?, ':', example_id)), example_id
+            ) <= ?
+            ORDER BY split, locale, label, id
+            """,
+            [paths["examples"], evaluation_split, seed, per_cell],
         )
         columns = [column[0] for column in cursor.description]
-        records = [
-            Example.model_validate(dict(zip(columns, row, strict=True)))
-            for row in cursor.fetchall()
-        ]
+        sampled = [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
+    products = catalogue_rows(Path(paths["products"]), sampled)
+    records = []
+    for example in sampled:
+        key = example.pop("product_id"), example["locale"]
+        if key not in products:
+            raise ValueError(f"Missing catalogue row for {key}.")
+        records.append(Example.model_validate({**example, **products[key]}))
     counts = {}
     for record in records:
         key = f"{record.split}/{record.locale}/{record.label}"
@@ -101,6 +99,41 @@ def build(raw: Path, output: Path, per_cell: int, seed: int, pilot: bool = False
         )
         + "\n"
     )
+
+
+def catalogue_rows(path: Path, sampled: list[dict]) -> dict:
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    # The official catalogue has one oversized row group. Filter fixed-size record
+    # batches before converting any values to Python objects.
+    keys = {(row["product_id"], row["locale"]) for row in sampled}
+    if not keys:
+        raise ValueError("No matching examples in the requested splits.")
+    ids = pa.array(sorted({product_id for product_id, _ in keys}), type=pa.string())
+    fields = {
+        "title": ("product_title", 1024),
+        "description": ("product_description", 4096),
+        "bullets": ("product_bullet_point", 2048),
+        "brand": ("product_brand", 256),
+        "color": ("product_color", 256),
+    }
+    columns = ["product_id", "product_locale", *(source for source, _ in fields.values())]
+    products = {}
+    with pq.ParquetFile(path) as source:
+        for batch in source.iter_batches(batch_size=8192, columns=columns, use_threads=False):
+            matches = batch.filter(pc.is_in(pc.cast(batch.column(0), pa.string()), value_set=ids))
+            for row in matches.to_pylist():
+                key = str(row["product_id"]), row["product_locale"]
+                if key not in keys:
+                    continue
+                if key in products:
+                    raise ValueError(f"Duplicate catalogue row for {key}.")
+                products[key] = {
+                    field: (row[column] or "")[:limit] for field, (column, limit) in fields.items()
+                }
+    return products
 
 
 def main():

@@ -51,7 +51,10 @@ def test_catalogue_instructions_remain_in_user_data(tmp_path):
         result = judge(pair("shoes").model_copy(update={"description": marker}))
     system, user, structured = complete.call_args.args
     assert structured and marker not in system
-    assert json.loads(user)["candidate"]["product"]["description"] == marker
+    assert marker not in user
+    product = json.loads(user)["candidate"]["product"]
+    assert product["description_query_term_matches"] == 0
+    assert "description" not in product
     assert result.judgment.label == "I"
 
 
@@ -59,3 +62,16 @@ def test_review_ranking_evidence():
     review = diagnose([pair("shoes", 1), pair(rank=2)], rule, 0.5)
     ranking = next(item for item in review["recommendations"] if item["category"] == "ranking")
     assert ranking["ids"] == ["shoes", "blue mug"]
+
+
+def test_review_flags_confident_judge_disagreement(tmp_path):
+    judge = Judge(Mock(), tmp_path / "cache.sqlite")
+    candidate = pair("original blue mug")
+    review = diagnose([candidate], judge, 0.7)
+    assert review["entries"][0]["reasons"] == ["baseline_disagreement"]
+    item = next(
+        result
+        for result in review["recommendations"]
+        if result["category"] == "query_interpretation"
+    )
+    assert item["evidence"]["baseline_label"] == "E"

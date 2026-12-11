@@ -1,0 +1,4 @@
+The user object's examples are development pairs with reference labels. Use them to understand
+the label definitions. Judge only the object at the top-level candidate key. The examples
+do not illustrate the response format. Return one bare JSON object, without Markdown fences,
+with exactly the keys label, confidence, and rationale.

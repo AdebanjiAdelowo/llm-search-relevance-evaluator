@@ -1,0 +1,2 @@
+The previous response was invalid. Return exactly one bare JSON object with label, numeric
+confidence, and rationale. Omit Markdown fences and all text outside that object.

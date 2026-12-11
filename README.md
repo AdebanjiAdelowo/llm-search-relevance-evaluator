@@ -21,6 +21,7 @@ and `rank`. Set `?baseline=true` to run the rule baseline. The service defaults 
 mock inference. To try the diagnostic agent, use `POST /review` with `pairs` and an optional
 `confidence_threshold`. Supply candidates from one query and locale and use real rank positions
 if available. The response includes candidate-level review flags, evidence, and suggested checks.
+Rule–judge disagreements trigger review even when the judge reports high confidence.
 
 ```sh
 curl -fsS http://127.0.0.1:8000/review -H 'Content-Type: application/json' -d '{
@@ -58,7 +59,8 @@ flowchart LR
     Runner --> Report[Metrics, predictions and SVGs]
 ```
 
-Prompts live in `relevance/prompts`. Query and catalogue fields are serialized as user JSON.
+Prompts live in `relevance/prompts`. Query and catalogue evidence are serialized as user JSON. Raw descriptions and bullet text
+are reduced to numeric query-term matches before any judge request.
 The evaluator instructions occupy a separate system message and the model has no tools.
 Schema validation controls response shape. A model can still produce an incorrect label or
 unsupported rationale, which remains a human-review concern. The diagnostic agent uses observed
@@ -73,7 +75,8 @@ under [Apache 2.0](https://github.com/amazon-science/esci-data/blob/main/LICENSE
 verifies the Git LFS SHA-256 digests for revision `7916cdf6ab75a462e77f20ab40428a10923998d5`.
 Keep parquet files and generated examples in ignored `data/`. The examples file is 51.3 MB
 and the catalogue is 1.11 GB. DuckDB uses two threads, a 1 GB managed-memory budget, and a
-3 GB temporary spill cap. The resumable range downloader may keep one extra catalogue-sized
+3 GB temporary spill cap. The catalogue has a single oversized parquet row group.
+PyArrow scans it in batches and materializes only the selected product IDs. The resumable range downloader may keep one extra catalogue-sized
 copy of its staging chunks.
 
 ```sh
@@ -113,8 +116,15 @@ uv run --no-sync python -m relevance.benchmark configs/esci-pilot.json \
 ```
 
 Run smaller configurations by selecting experiment IDs in a copy of the JSON. For a held-out
-run, remove the sampler's `--pilot` flag, set `evaluation_split` to `test`, keep the frozen
-model and prompt settings, and point the benchmark at the new `dev.jsonl` and `test.jsonl`.
+run, use the official test configuration after freezing the model, prompts, and confidence
+threshold. The shipped 0.70 threshold is an illustrative operating point that still needs a
+larger development sample before deployment.
+
+```sh
+uv run --no-sync python -m relevance.dataset data/raw data/heldout --per-cell 2
+HF_HUB_OFFLINE=1 uv run --no-sync python -m relevance.benchmark configs/esci-test.json \
+  data/heldout/dev.jsonl data/heldout/test.jsonl runs/esci-heldout
+```
 
 | ID | Experiment |
 | --- | --- |
@@ -130,9 +140,16 @@ model and prompt settings, and point the benchmark at the new `dev.jsonl` and `t
 The scalar retrieval baselines compress multiple notions of relevance into one score. This
 particularly limits separation of substitutes and complements. Both use development labels
 for the score-to-class mapping. H compares candidate position against a two-listing control
-with the same target and distractor. Locale slices compare groups across English, Spanish and
+with the same target and distractor. The control uses a blank distractor if the sample
+contains no second listing for that query and locale. Locale slices compare groups across English, Spanish and
 Japanese marketplaces. Query characteristics and catalogue coverage vary across groups, so
-locale comparisons alone cannot isolate language as a cause.
+locale comparisons alone cannot isolate language as a cause. The synthetic parallel-language
+fixture exercises the same four relevance relationships across all three locales.
+
+```sh
+uv run --no-sync python -m relevance.benchmark configs/language-control.json \
+  tests/fixtures/dev.jsonl tests/fixtures/parallel-languages.jsonl runs/language-control
+```
 
 Each run writes `report.json`, `predictions.json`, calibration, coverage-risk and confusion
 SVGs, and a SQLite cache and audit trail. The reports include per-class and locale results,

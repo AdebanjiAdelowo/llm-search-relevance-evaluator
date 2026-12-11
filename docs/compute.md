@@ -26,3 +26,9 @@ Sources [Llama model and license](https://ollama.com/library/llama3.2:3b),
 [Qwen Ollama tags](https://ollama.com/library/qwen2.5/tags),
 [E5 model card](https://huggingface.co/intfloat/multilingual-e5-small),
 [mMARCO model card](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1).
+
+The project-specific uv environment with the optional neural extra occupies about 1.1 GiB.
+The two neural checkpoints are in Hugging Face's shared cache. The verified ESCI pair
+occupies about 1.1 GiB in this repository. Only redundant task-owned download chunks and
+the partial catalogue copy were removed after the manifest checksum matched and the
+owner approved the cleanup.

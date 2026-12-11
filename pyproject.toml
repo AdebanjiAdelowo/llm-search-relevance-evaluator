@@ -5,7 +5,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = ["fastapi>=0.115", "httpx>=0.28", "pydantic>=2.10", "uvicorn>=0.34"]
 
 [project.optional-dependencies]
-data = ["duckdb>=1.2"]
+data = ["duckdb>=1.2", "pyarrow>=19"]
 neural = ["sentence-transformers>=5"]
 
 [dependency-groups]

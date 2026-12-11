@@ -82,8 +82,23 @@ def diagnose(pairs: list[Pair], evaluate: Callable[[Pair], Result], threshold: f
     for pair in pairs:
         result = evaluate(pair)
         prediction = result.judgment
-        review = prediction is None or prediction.confidence < threshold
-        entries.append({"id": pair.id, "review_required": review, "result": result})
+        rule_prediction = rule(pair).judgment
+        reasons = []
+        if prediction is None:
+            reasons.append("missing_judgment")
+        elif prediction.confidence < threshold:
+            reasons.append("low_confidence")
+        if prediction and rule_prediction and prediction.label != rule_prediction.label:
+            reasons.append("baseline_disagreement")
+        review = bool(reasons)
+        entries.append(
+            {
+                "id": pair.id,
+                "review_required": review,
+                "reasons": reasons,
+                "result": result,
+            }
+        )
         missing = [field for field, value in pair.catalogue().items() if not value]
         if missing:
             recommendations.append(
@@ -104,6 +119,7 @@ def diagnose(pairs: list[Pair], evaluate: Callable[[Pair], Result], threshold: f
                         "title": pair.title,
                         "judgment": prediction,
                         "status": result.status,
+                        "baseline_label": rule_prediction.label if rule_prediction else None,
                     },
                     "action": "Verify intent, variant constraints, and synonym mapping.",
                 }

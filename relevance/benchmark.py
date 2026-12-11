@@ -128,8 +128,23 @@ def run(config: Config, dev_path: Path, test_path: Path, output: Path) -> dict:
             ]
         elif experiment in {"D", "E"}:
             mode = "zero" if experiment == "D" else "few"
+            localized = {
+                locale: tuple(
+                    next(
+                        (
+                            item
+                            for item in dev
+                            if item.locale == locale and item.label == demo.label
+                        ),
+                        demo,
+                    )
+                    for demo in demos
+                )
+                for locale in {example.locale for example, _ in pairs}
+            }
             all_rows[experiment] = [
-                record(example, judge(pair, mode, demos)) for example, pair in pairs
+                record(example, judge(pair, mode, localized[example.locale]))
+                for example, pair in pairs
             ]
         else:
             if not structured:
@@ -201,6 +216,9 @@ def run(config: Config, dev_path: Path, test_path: Path, output: Path) -> dict:
             flips = sum(row["prediction"] != base[row["id"]]["prediction"] for row in comparable)
             report["robustness"][name] = {
                 "comparable": len(comparable),
+                "inputs_changed": sum(
+                    row["fingerprint"] != base[row["id"]]["fingerprint"] for row in rows
+                ),
                 "total": len(rows),
                 "flips": flips,
                 "flip_rate": flips / len(comparable) if comparable else None,

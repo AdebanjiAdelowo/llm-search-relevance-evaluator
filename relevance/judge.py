@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -99,6 +100,10 @@ class HTTPBackend:
 
 def candidate(pair: Pair, reverse: bool = False) -> dict:
     fields = pair.catalogue()
+    query_terms = set(re.findall(r"\w+", pair.query.casefold()))
+    for field in ("description", "bullets"):
+        terms = set(re.findall(r"\w+", fields.pop(field).casefold()))
+        fields[f"{field}_query_term_matches"] = len(query_terms & terms)
     if reverse:
         fields = dict(reversed(list(fields.items())))
     return {"query": pair.query, "locale": pair.locale, "product": fields}
@@ -135,6 +140,7 @@ class Judge:
             listings = [{"target": True, **candidate(pair)}, {"target": False, **candidate(foil)}]
             payload = {"listings": listings[::-1] if variant == "candidate_order" else listings}
         if mode == "few":
+            system += (PROMPTS / "few.txt").read_text()
             if not demos or any(
                 demo.split != "dev" or demo.query.casefold() == pair.query.casefold()
                 for demo in demos
@@ -144,8 +150,12 @@ class Judge:
                 {"candidate": candidate(demo), "label": demo.label} for demo in demos
             ]
         user = json.dumps(payload, ensure_ascii=False)
+        retry_prompt = (PROMPTS / "retry.txt").read_text()
         key = hashlib.sha256(
-            json.dumps([self.backend.identity, mode, system, user], ensure_ascii=False).encode()
+            json.dumps(
+                [self.backend.identity, mode, system, user, retry_prompt, self.retries],
+                ensure_ascii=False,
+            ).encode()
         ).hexdigest()
         with sqlite3.connect(self.database) as db:
             existing = db.execute("SELECT result FROM cache WHERE key = ?", (key,)).fetchone()
@@ -154,7 +164,7 @@ class Judge:
             result.cached, result.attempts, result.invalid_outputs = True, 0, 0
             result.cost_usd = 0.0
         else:
-            result = self._infer(system, user, mode == "structured")
+            result = self._infer(system, user, mode == "structured", retry_prompt)
         result.fingerprint = key
         result.latency_ms = (time.monotonic() - started) * 1000
         with sqlite3.connect(self.database) as db:
@@ -166,12 +176,13 @@ class Judge:
             db.execute("INSERT INTO audit VALUES (datetime('now'), ?, ?)", (key, json.dumps(audit)))
         return result
 
-    def _infer(self, system: str, user: str, structured: bool) -> Result:
+    def _infer(self, system: str, user: str, structured: bool, retry_prompt: str) -> Result:
         result = Result(status="backend_error", latency_ms=0, cost_usd=0.0)
         for attempt in range(self.retries + 1):
             result.attempts += 1
             try:
-                completion = self.backend.complete(system, user, structured)
+                instruction = system + "\n" + retry_prompt if result.invalid_outputs else system
+                completion = self.backend.complete(instruction, user, structured)
                 if result.cost_usd is not None:
                     result.cost_usd = (
                         None if completion.cost is None else result.cost_usd + completion.cost
