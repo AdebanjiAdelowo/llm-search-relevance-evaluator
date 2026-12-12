@@ -14,11 +14,23 @@ FILES = {
 }
 
 
-def build(raw: Path, output: Path, per_cell: int, seed: int, pilot: bool = False) -> None:
+def build(
+    raw: Path,
+    output: Path,
+    per_cell: int,
+    seed: int,
+    pilot: bool = False,
+    exclude: Path | None = None,
+) -> None:
     import duckdb
 
     if per_cell < 1:
         raise ValueError("per_cell must be positive.")
+    excluded_queries = (
+        [Example.model_validate_json(line).query for line in exclude.read_text().splitlines()]
+        if exclude
+        else []
+    )
     paths = {}
     for kind, expected in FILES.items():
         path = raw / f"shopping_queries_dataset_{kind}.parquet"
@@ -46,6 +58,9 @@ def build(raw: Path, output: Path, per_cell: int, seed: int, pilot: bool = False
                     AND length(trim(query)) <= 512
             ), heldout AS (
                 SELECT DISTINCT q FROM normalized WHERE split = 'test'
+            ), exposed AS (
+                SELECT lower(nfc_normalize(regexp_replace(trim(query), '\\s+', ' ', 'g'))) AS q
+                FROM unnest(?::VARCHAR[]) t(query)
             ), eligible AS (
                 SELECT *, CASE
                     WHEN split = 'test' THEN 'test'
@@ -53,7 +68,8 @@ def build(raw: Path, output: Path, per_cell: int, seed: int, pilot: bool = False
                     ELSE 'dev'
                 END AS subset
                 FROM normalized
-                WHERE split = 'test' OR (split = 'train' AND q NOT IN (SELECT q FROM heldout))
+                WHERE (split = 'test' OR (split = 'train' AND q NOT IN (SELECT q FROM heldout)))
+                    AND q NOT IN (SELECT q FROM exposed)
             )
             SELECT cast(example_id AS VARCHAR) AS id, query, product_locale AS locale,
                    cast(product_id AS VARCHAR) AS product_id, esci_label AS label, subset AS split
@@ -64,7 +80,7 @@ def build(raw: Path, output: Path, per_cell: int, seed: int, pilot: bool = False
             ) <= ?
             ORDER BY split, locale, label, id
             """,
-            [paths["examples"], evaluation_split, seed, per_cell],
+            [paths["examples"], excluded_queries, evaluation_split, seed, per_cell],
         )
         columns = [column[0] for column in cursor.description]
         sampled = [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
@@ -81,11 +97,13 @@ def build(raw: Path, output: Path, per_cell: int, seed: int, pilot: bool = False
         counts[key] = counts.get(key, 0) + 1
     if len(counts) != 24 or any(count != per_cell for count in counts.values()):
         raise ValueError(f"Insufficient cells or duplicate catalogue joins: {counts}")
+    digests = {}
     for split in ("dev", evaluation_split):
         (output / f"{split}.jsonl").write_text(
             "".join(item.model_dump_json() + "\n" for item in records if item.split == split),
             encoding="utf-8",
         )
+        digests[split] = hashlib.sha256((output / f"{split}.jsonl").read_bytes()).hexdigest()
     (output / "manifest.json").write_text(
         json.dumps(
             {
@@ -94,6 +112,10 @@ def build(raw: Path, output: Path, per_cell: int, seed: int, pilot: bool = False
                 "seed": seed,
                 "evaluation_split": evaluation_split,
                 "counts": counts,
+                "sample_sha256": digests,
+                "excluded_sha256": hashlib.sha256(exclude.read_bytes()).hexdigest()
+                if exclude
+                else None,
             },
             indent=2,
         )
@@ -143,8 +165,9 @@ def main():
     parser.add_argument("--per-cell", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--exclude", type=Path)
     args = parser.parse_args()
-    build(args.raw, args.output, args.per_cell, args.seed, args.pilot)
+    build(args.raw, args.output, args.per_cell, args.seed, args.pilot, args.exclude)
 
 
 if __name__ == "__main__":

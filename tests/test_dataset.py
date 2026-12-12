@@ -1,4 +1,5 @@
 import hashlib
+import json
 
 import pytest
 
@@ -44,3 +45,17 @@ def test_pilot_dataset_excludes_test_queries_and_is_reproducible(tmp_path, monke
     assert all(len(items) == 12 for items in splits)
     dev, pilot, test = [{normalized(item.query) for item in items} for items in splits]
     assert not (dev & pilot or pilot & test or dev & test)
+    exposed = tmp_path / "exposed.jsonl"
+    exposed.write_text("".join(item.model_dump_json() + "\n" for item in splits[2][:3]))
+    blocked = {normalized(item.query) for item in splits[2][:3]}
+    fresh = tmp_path / "fresh"
+    dataset.build(raw, fresh, 1, 42, exclude=exposed)
+    rebuilt = load(fresh / "test.jsonl", "test") + load(fresh / "dev.jsonl", "dev")
+    assert len(rebuilt) == 24
+    assert not blocked & {normalized(item.query) for item in rebuilt}
+    manifest = json.loads((fresh / "manifest.json").read_text())
+    assert manifest["excluded_sha256"] == hashlib.sha256(exposed.read_bytes()).hexdigest()
+    assert (
+        manifest["sample_sha256"]["test"]
+        == hashlib.sha256((fresh / "test.jsonl").read_bytes()).hexdigest()
+    )

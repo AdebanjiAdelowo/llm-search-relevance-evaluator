@@ -161,5 +161,28 @@ latency and incur zero incremental provider cost. Start a fresh output directory
 comparable inference latency run. The same F measurements appear in G and H as controls and
 should not be summed for total cost.
 
+## Frozen paired study
+
+`relevance.study` runs a frozen comparison on the same pairs. It covers the baselines, the
+original structured judge, and a revised judge that sees only extracted description
+measurements. It fits a development-only confidence calibration with a 5% error gate, runs
+paired robustness conditions, and reports query-group bootstrap intervals. Build the samples
+with the exposed held-out queries excluded. Then confirm their digests against
+`configs/study-freeze.json` before running.
+
+```sh
+uv run --no-sync python -m relevance.dataset data/raw data/study-calibration \
+  --pilot --per-cell 10 --seed 20261212
+uv run --no-sync python -m relevance.dataset data/raw data/study-final \
+  --per-cell 34 --seed 20261211 --exclude data/heldout/test.jsonl
+uv run --no-sync python -m relevance.study configs/study-freeze.json runs/study-smoke --mock
+HF_HUB_OFFLINE=1 uv run --no-sync python -m relevance.study configs/study-freeze.json runs/study-v2
+```
+
+The study only accepts the isolated loopback Ollama endpoint and a matching model digest.
+Checkpoints resume an interrupted run. An output directory refuses a different freeze,
+backend, or prompt set. Results and the release decision are in
+[the results](docs/results.md#frozen-paired-study).
+
 See [milestones](docs/plan.md), [compute notes](docs/compute.md), and
 [interview preparation](docs/interview.md).
