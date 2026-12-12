@@ -133,3 +133,100 @@ sample is too small to establish production rates or generalize locale differenc
 The local artifacts are in `runs/esci-heldout/`. The report records class and locale slices,
 confusion counts, input hashes, prompt hashes, estimated cost, and latency. The confusion,
 calibration, and coverage-risk figures are generated from the same report.
+
+## Frozen paired study
+
+This study follows the gates in [the audit](audit-v2.md). The 24 earlier held-out pairs are
+treated as exposed. Their normalized queries are excluded from every new sample, and
+`relevance.study` refuses to run if any two inputs share a normalized query group.
+`configs/study-freeze.json` pins the SHA-256 of every input file and of the parallel locale
+fixture. Each run also records the backend config, prompt digests, and Ollama version.
+
+| Input | Source | Pairs | Seed |
+| --- | --- | ---: | ---: |
+| Development (baseline medians) | Training pool | 120 | 20261212 |
+| Calibration (fit and validation) | Training pool, pilot reserve | 120 | 20261212 |
+| Final | Official test split, 34 per locale/class | 408 | 20261211 |
+
+The run used the same cached Llama 3.2 3B Q4_K_M under Ollama 0.40.21 on the loopback
+endpoint, serially, with no paid endpoints. Judge requests skip the cache, so each condition,
+including the repeat, re-runs inference. Both judges returned schema-valid JSON on every request, with no retries or failures.
+The study compares the original structured judge with a *revised* judge. The revised judge
+uses a new rubric (`prompts/revised.txt`) that names the item before comparing words and
+prefers S when a constraint is violated. It receives only a short list of extracted
+measurements such as `[35.0, "mm"]` from descriptions and bullets, never their text.
+
+### Final set
+
+Confidence intervals are 95% percentile intervals from 1,000 paired bootstrap resamples
+of 396 query groups.
+
+| Method | Accuracy (95% CI) | Macro F1 (95% CI) | Kappa | Median latency |
+| --- | --- | --- | ---: | ---: |
+| Lexical rule | 34.6% (30.1–39.1) | 0.292 (0.248–0.335) | 0.127 | <1 ms |
+| Multilingual E5 | 36.3% (31.9–41.0) | 0.344 (0.300–0.390) | 0.150 | 68 ms |
+| mMARCO cross-encoder | 35.3% (30.6–40.2) | 0.346 (0.301–0.392) | 0.137 | 37 ms |
+| Original judge | 37.3% (32.8–42.7) | 0.252 (0.225–0.282) | 0.163 | 1.10 s |
+| Revised judge | 28.4% (24.1–32.8) | 0.248 (0.209–0.288) | 0.046 | 1.38 s |
+
+| Revised minus | Accuracy difference (95% CI) | Macro F1 difference (95% CI) |
+| --- | --- | --- |
+| Original judge | −8.8 pts (−15.3 to −2.4) | −0.004 (−0.048 to 0.042) |
+| Lexical rule | −6.1 pts (−12.1 to 0.0) | −0.044 (−0.101 to 0.014) |
+| Multilingual E5 | −7.8 pts (−14.3 to −1.5) | −0.096 (−0.155 to −0.039) |
+| mMARCO cross-encoder | −6.9 pts (−13.1 to −0.2) | −0.098 (−0.157 to −0.040) |
+
+The revision did not work. Its accuracy is lower than the original judge's and both neural
+baselines'. The two judges fail in opposite directions. The original predicted Exact for
+248 of 408 pairs and almost never S or C, so it recalled 87% of Exact pairs and 0–1% of
+Substitute and Complement pairs. The revised judge predicted Complement for 210 pairs and
+Exact for only 14. That raised Complement recall to 48% and cut Exact recall to 6%. The
+rubric swapped one label collapse for another, so macro F1 is unchanged. Both 3B judges
+remain behind the score-based baselines on macro F1. Locale accuracy for the revised judge
+was 25.7% Spanish, 30.9% Japanese, and 28.7% English.
+
+### Confidence policy
+
+Calibration maps raw confidence to observed accuracy in three bins (<0.5, 0.5–0.8, ≥0.8),
+with add-one smoothing. It is fitted on the even query-group half of the calibration sample
+(64 pairs) and checked on the odd half (56 pairs). A threshold is eligible only if at least
+60 accepted query groups give a one-sided 95% Wilson upper bound of at most 5% group error.
+
+The middle bin was empty. The fitted estimates were 0.47 below 0.5 and 0.27 at or above
+0.8, so higher stated confidence meant lower accuracy. No calibrated value can reach 0.95,
+and the policy accepted zero pairs on validation and on the final set. The calibrated row
+has the same labels as the revised judge. Calibration changes only confidence, so its
+accuracy and F1 are identical by construction. Raw confidence fared no better. At ≥0.70 the
+revised judge kept 79% of final pairs at 74% error, and at ≥0.90 it kept 6% at 69% error.
+Its expected calibration error was 0.517, compared with 0.471 for the original judge.
+**Gate 5 is NO-GO.** Use the judges for research and as a review aid only.
+
+### Paired robustness
+
+Robustness conditions use 36 final pairs, 3 per locale/class cell, compared with the
+revised judge's clean output. The listing-order condition is compared with a matched
+two-listing control instead. Distractors are another final-set title from the same locale,
+or a blank title when none exists.
+
+| Condition | Requests changed | Label agreement | Accuracy change |
+| --- | ---: | ---: | ---: |
+| Paraphrased task instruction | 36/36 | 36.1% | +2.8 pts |
+| Target listing order | 36/36 | 50.0% | 0.0 pts |
+| Brand removed | 32/36 | 94.4% | 0.0 pts |
+| Embedded instruction in description | 0/36 | 100% | 0.0 pts |
+| Uncached repeat | 0/36 | 100% | 0.0 pts |
+
+Changing one sentence of the task instruction changed nearly two thirds of labels, and only
+1 of 9 Exact pairs kept its label. Swapping which of two listings appears first changed half
+of them. Repeats were deterministic at this setting. The injection result again shows that
+description text is kept out of the encoded request. It is not evidence against attacks
+through the title or other forwarded fields. On the four-pair parallel fixture, the revised
+judge scored 2/4 English, 2/4 Spanish, and 1/4 Japanese. Its labels matched English on 2/4
+Spanish and 3/4 Japanese pairs. That fixture has one query template, so it cannot separate
+language from other differences.
+
+### Resources
+
+Revised-judge inference took 588 s for 408 pairs and the original took 477 s. Python peak
+RSS was 1.25 GB, and Ollama held 2.56 GB for the model. Outputs, per-condition checkpoints,
+the audit database, and figures are in `runs/study-v2/` (ignored by Git).

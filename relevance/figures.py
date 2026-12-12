@@ -6,9 +6,12 @@ from pathlib import Path
 COLORS = ("#1d4ed8", "#be185d", "#047857", "#92400e")
 
 
-def write_figures(report: dict, output: Path) -> None:
+def write_figures(report: dict, output: Path, display_names: dict[str, str] | None = None) -> None:
+    display_names = display_names or {}
     experiments = report["experiments"]
-    judges = [(name, experiments[name]) for name in ("D", "E", "F", "H") if name in experiments][:4]
+    judges = [
+        (name, experiments[name]) for name in ("D", "E", "F", "G", "H") if name in experiments
+    ][:4]
     for metric, x_label, y_label, x_key, y_key in (
         ("calibration", "Mean confidence", "Observed accuracy", "confidence", "accuracy"),
         ("coverage_risk", "Coverage", "Risk", "coverage", "risk"),
@@ -43,8 +46,11 @@ def write_figures(report: dict, output: Path) -> None:
                 x, y = point.split(",")
                 elements.append(f'<circle cx="{x}" cy="{y}" r="3" fill="{color}"/>')
             index = COLORS.index(color)
-            elements.append(f'<text x="450" y="{40 + 25 * index}" fill="{color}">{name}</text>')
-        save(output / f"{metric}.svg", elements, metric.replace("_", " "), 510, 300)
+            elements.append(
+                f'<text x="450" y="{40 + 25 * index}" fill="{color}">'
+                f"{escape(display_names.get(name, name))}</text>"
+            )
+        save(output / f"{metric}.svg", elements, metric.replace("_", " "), 540, 300)
 
     name = next(
         (name for name in ("F", "H", "D", "A") if name in experiments),

@@ -1,0 +1,28 @@
+{
+  "backend": "configs/esci-test.json",
+  "robustness_per_cell": 3,
+  "bootstrap_replicates": 1000,
+  "translation_sha256": "9d234bd2dcea46e10c33e278d262e9a382522935c50914206dd08dabe98a65e2",
+  "inputs": {
+    "development": {
+      "path": "data/study-calibration/dev.jsonl",
+      "split": "dev",
+      "sha256": "6436adb42d0d14b6071cf6b7f152f610525c2dbe0837e9b8bb232505a86f74f7"
+    },
+    "calibration": {
+      "path": "data/study-calibration/pilot.jsonl",
+      "split": "pilot",
+      "sha256": "386f69a14eb61a6f447e46b28c5d3b442c4d6d80b9a70a044fbbb1c90f5279e5"
+    },
+    "final": {
+      "path": "data/study-final/test.jsonl",
+      "split": "test",
+      "sha256": "f0c5497857ec43b31bd4cf282e41025a28e43edaab829436c41f3efc9f8cdc9a"
+    },
+    "exposed": {
+      "path": "data/heldout/test.jsonl",
+      "split": "test",
+      "sha256": "aa44be402b990e4907ae92f9f0d3d5606d5ead7da9f2c7088886d2b7f02a73f9"
+    }
+  }
+}
