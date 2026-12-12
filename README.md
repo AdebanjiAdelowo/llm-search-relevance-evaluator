@@ -185,4 +185,4 @@ backend, or prompt set. Results and the release decision are in
 [the results](docs/results.md#frozen-paired-study).
 
 See [milestones](docs/plan.md), [compute notes](docs/compute.md), and
-[interview preparation](docs/interview.md).
+[the audit](docs/audit-v2.md).
