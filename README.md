@@ -184,5 +184,9 @@ Checkpoints resume an interrupted run. An output directory refuses a different f
 backend, or prompt set. Results and the release decision are in
 [the results](docs/results.md#frozen-paired-study).
 
+**Release status:** research and review assistance only. On 408 frozen held-out pairs,
+neither local LLM judge beat the score-based baselines on macro F1, and no confidence
+threshold met the 5% error gate.
+
 See [milestones](docs/plan.md), [compute notes](docs/compute.md), and
 [the audit](docs/audit-v2.md).

@@ -185,6 +185,68 @@ rubric swapped one label collapse for another, so macro F1 is unchanged. Both 3B
 remain behind the score-based baselines on macro F1. Locale accuracy for the revised judge
 was 25.7% Spanish, 30.9% Japanese, and 28.7% English.
 
+### Per-class results
+
+Each class has 102 final pairs. Cost per evaluated pair was $0.00 for every method, because
+all inference ran locally. Electricity is excluded.
+
+| Method | Exact P / R | Substitute P / R | Complement P / R | Irrelevant P / R | p95 latency |
+| --- | --- | --- | --- | --- | ---: |
+| Lexical rule | 0.54 / 0.21 | 0.30 / 0.33 | 0.62 / 0.05 | 0.33 / 0.79 | <1 ms |
+| Multilingual E5 | 0.38 / 0.60 | 0.28 / 0.15 | 0.30 / 0.27 | 0.43 / 0.43 | 177 ms |
+| mMARCO cross-encoder | 0.50 / 0.51 | 0.23 / 0.25 | 0.25 / 0.18 | 0.39 / 0.47 | 80 ms |
+| Original judge | 0.36 / 0.87 | 0.00 / 0.00 | 0.25 / 0.01 | 0.40 / 0.61 | 1.72 s |
+| Revised judge | 0.43 / 0.06 | 0.22 / 0.12 | 0.23 / 0.48 | 0.38 / 0.48 | 2.08 s |
+
+Confusion counts (rows are human labels, columns are predictions, ordered E, S, C, I):
+
+| Human | Original judge | Revised judge | mMARCO cross-encoder |
+| --- | --- | --- | --- |
+| E | 89, 0, 1, 12 | 6, 14, 63, 19 | 52, 20, 18, 12 |
+| S | 58, 0, 1, 43 | 5, 12, 53, 32 | 19, 26, 20, 37 |
+| C | 62, 0, 1, 39 | 1, 22, 49, 30 | 23, 36, 18, 25 |
+| I | 39, 0, 1, 62 | 2, 6, 45, 49 | 10, 29, 15, 48 |
+
+No method separates Substitute from Complement well. The best Substitute or Complement
+recall was 0.48, from the revised judge, but at 0.23 precision because it labels most pairs
+Complement. The cross-encoder has the most even spread of errors.
+
+### Failure analysis
+
+The failure cases below come from reading the final-set records after the freeze. They
+inform the next development round only. Nothing was tuned on them.
+
+- **"Related but not identical" became Complement.** The revised rubric defines Complement
+  as useful alongside the requested product without replacing it. The 3B model used "does not
+  replace it" as a catch-all: 118 of 408 rationales contain that phrase. It labelled exact
+  matches such as a hair dryer for *secador de pelo*, and the book *Everyone's an Author* for
+  that query, as Complement. It also invented a parent product, such as a pillow for a pillow
+  cover or a laptop for a portable monitor, and then called the listing an accessory to it.
+- **Confidence carried almost no information.** The revised judge gave 0.8 to 296 of 408
+  pairs and 0.0 to 85. The original gave 1.0 to 174. Three values covering most pairs leave
+  calibration nothing to separate. This is why the fitted bins were non-monotonic and no
+  threshold met the gate.
+- **Rationales cite evidence the judge never saw.** 111 revised and 131 original rationales
+  refer to descriptions or bullets, which the judges received only as measurement lists or
+  match counts. Sampled cases assert specific description text, such as a "matte finish",
+  that was not in the request. Rationales are not reliable evidence for reviewers.
+- **Complement pairs called Irrelevant** were often genuinely hard. Examples are a Porsche
+  996 book for a *Porsche 993 turbo* query, a tarp for a *small bell tent*, and a Hitachi
+  arbor for a Hitachi drill-driver query. These need domain knowledge of compatibility that
+  titles rarely state.
+- **Ambiguous human labels** remain, as in [the audit](audit-v2.md). Broad queries leave
+  intent open, and some Complement labels look closer to Exact. A two-annotator
+  adjudication of a sampled subset would bound how much of the error is label noise.
+
+### Figures
+
+Calibration and coverage-risk curves compare the original, revised and calibrated judges.
+The confusion matrix shows the revised judge. All are generated from `runs/study-v2/report.json`.
+
+![Calibration](figures/study-v2/calibration.svg)
+![Coverage and risk](figures/study-v2/coverage_risk.svg)
+![Revised judge confusion matrix](figures/study-v2/confusion.svg)
+
 ### Confidence policy
 
 Calibration maps raw confidence to observed accuracy in three bins (<0.5, 0.5–0.8, ≥0.8),
@@ -230,3 +292,47 @@ language from other differences.
 Revised-judge inference took 588 s for 408 pairs and the original took 477 s. Python peak
 RSS was 1.25 GB, and Ollama held 2.56 GB for the model. Outputs, per-condition checkpoints,
 the audit database, and figures are in `runs/study-v2/` (ignored by Git).
+
+### Before and after
+
+| Measure | 24-pair held-out (`df6d847`) | 408-pair frozen study |
+| --- | --- | --- |
+| Structured judge accuracy | 8/24 (33.3%), no interval | Original 37.3% (32.8–42.7); revised 28.4% (24.1–32.8) |
+| Best simpler method | Lexical 11/24 (45.8%) | E5 36.3% accuracy; cross-encoder 0.346 macro F1 |
+| Substitute and Complement recall | 0 for the judge | Original 0 and 0.01; revised 0.12 and 0.48 at low precision |
+| Confidence filter | ≥0.70 kept 16, 4 correct | No calibrated threshold eligible; raw ≥0.70 keeps 79% at 74% error |
+| Prompt wording sensitivity | 19/24 labels changed | 64% changed under a one-sentence paraphrase |
+| Listing order sensitivity | 12/24 changed | 50% changed against a matched control |
+| Leakage controls | Official split, normalized queries | Plus exposed-query exclusion, hash-pinned inputs, group isolation check |
+| Tests | 9 | 15 |
+| Provider cost | $0 | $0 |
+
+The original 24-pair results above are preserved unchanged. The larger study confirms their
+direction. The lexical lead on 24 pairs did not hold at 408. The intervals of the four
+non-revised methods overlap. Paired contrasts were computed only against the revised judge,
+so this does not rank those four.
+
+### Limitations
+
+- One local 3B model at one temperature. Larger or instruction-tuned models were not run
+  while the machine was shared, and could behave differently.
+- The revised rubric was written from development examples and evaluated once. One negative
+  revision does not show that a rubric cannot help.
+- The calibration sample has 120 pairs. Even a well-behaved judge would need at least 60
+  accepted query groups under 5% error to pass the gate.
+- Robustness conditions use 36 pairs, about 3 per locale/class cell, so per-class
+  sensitivities are rough. Missing-attribute testing removes only the brand. The matched
+  locale fixture has four synthetic pairs and one query template.
+- The sample is balanced by locale and label. It does not estimate rates on live traffic,
+  and ESCI provides no ranking positions to test inversions.
+- Human labels were not re-adjudicated, so label noise is not separated from model error.
+
+### Recommendation
+
+Do not use either LLM judge for automatic acceptance. Neither beats the score-based baselines
+on macro F1, confidence cannot select reliable judgments, and labels move with instruction
+wording and listing order. For human review, use the cross-encoder or embedding score to
+prioritise candidates. Show LLM labels only as an annotated second opinion, and send every
+Substitute and Complement decision to a reviewer. Before another LLM attempt, choose a
+model on a larger development set using per-class recall. Measure confidence on a separate
+development split. Ground rationales by checking cited fields against the request.
