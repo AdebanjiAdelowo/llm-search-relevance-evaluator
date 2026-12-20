@@ -293,6 +293,16 @@ Revised-judge inference took 588 s for 408 pairs and the original took 477 s. Py
 RSS was 1.25 GB, and Ollama held 2.56 GB for the model. Outputs, per-condition checkpoints,
 the audit database, and figures are in `runs/study-v2/` (ignored by Git).
 
+### Independent rerun
+
+On 20 December 2026 the full study was re-run from scratch into `runs/study-v2-rerun`, with
+no checkpoints or cache reused. It used Ollama 0.40.22 instead of 0.40.21, with the same
+model digest `a80c4f17acd5`. All 13 conditions matched the original run record for record,
+including 120 calibration pairs and 408 final pairs per method. Labels, confidences,
+rationales and request fingerprints were identical, so every metric, bootstrap interval and
+gate decision above reproduced exactly. The rerun took 27.4 minutes, with a Python peak RSS
+of 1.19 GB. Ollama held 2.56 GB, all of it in GPU memory.
+
 ### Before and after
 
 | Measure | 24-pair held-out (`df6d847`) | 408-pair frozen study |
